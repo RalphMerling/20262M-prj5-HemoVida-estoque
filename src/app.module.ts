@@ -1,4 +1,3 @@
-
 import { Module } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
@@ -33,11 +32,4 @@ import { TransacoesModule } from './transacoes/transacoes.module';
     },
   ],
 })
-export class AppModule {/** adicionar somente estas linhas do construtor  **/
-  constructor() {
-    console.log("Aplicação iniciada!");
-    console.log("Banco:", process.env.DATABASE_URL);
-    console.log("API Key:", process.env.API_KEY);
-    console.log("JWT Secret:", process.env.JWT_SECRET);   
-  }
-  /** fim do adicionar  **/}
+export class AppModule {}

@@ -1,9 +1,12 @@
 
+# Dependencias
 /node_modules
+
+# Compilacao
 /dist
 *.tsbuildinfo
 
-# segredos — NUNCA versionar
+# Segredos - NUNCA versionar
 .env
 .env.local
 .env.*
@@ -11,8 +14,24 @@
 # Prisma Client gerado
 /src/generated
 
+# Relatorios de testes
+/coverage
+
+# Logs
 *.log
+
+# Arquivos do sistema operacional
 .DS_Store
 Thumbs.db
 
+# Scripts temporarios
 gerar-token-teste.cjs
+diagnostico-banco.cjs
+
+# Artefatos de compilacao na raiz
+/prisma.config.js
+/prisma.config.d.ts
+/prisma.config.js.map
+/auth.controller.js
+/auth.controller.d.ts
+/auth.controller.js.map
