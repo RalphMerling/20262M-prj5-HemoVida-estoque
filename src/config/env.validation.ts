@@ -1,57 +1,10 @@
-// import { plainToInstance } from 'class-transformer';
-// import {
-//   IsInt, IsNotEmpty, IsString, Matches, Max, Min, MinLength, validateSync,
-// } from 'class-validator';
-
-// class EnvironmentVariables {
-//   @IsString()
-//   @IsNotEmpty({ message: 'DATABASE_URL e obrigatoria' })
-//   @Matches(/^mysql:\/\//, { message: 'DATABASE_URL deve comecar com mysql://' })
-//   DATABASE_URL!: string;
-
-//   @IsString()
-//   @MinLength(32, { message: 'JWT_SECRET deve ter no minimo 32 caracteres' })
-//   JWT_SECRET!: string;
-
-//   @IsString()
-//   @Matches(/^\d+(ms|s|m|h|d)$/, {
-//     message: 'JWT_EXPIRES_IN deve ser algo como 15m, 1h ou 7d',
-//   })
-
-//   JWT_EXPIRES_IN!: string;
-
-//   @IsInt({ message: 'PORT deve ser um numero inteiro' })
-//   @Min(1)
-//   @Max(65535)
-//   PORT!: number;
-// }
-
-// export function validateEnv(config: Record<string, unknown>): EnvironmentVariables {
-//   const validado = plainToInstance(EnvironmentVariables, config, {
-//     enableImplicitConversion: true,
-//   });
-
-//   const erros = validateSync(validado, { skipMissingProperties: false });
-
-//   if (erros.length > 0) {
-//     const detalhes = erros
-//       .map((erro) => Object.values(erro.constraints ?? {}).join('; '))
-//       .join('\n - ');
-
-//     throw new Error(`Configuracao invalida. Revise o seu .env:\n - ${detalhes}\n`);
-//   }
-
-//   return validado;
-// }
-
 
 import { plainToInstance } from 'class-transformer';
 
 import {
   IsInt,
-  IsNotEmpty,
   IsString,
-  IsUrl,
+  IsNotEmpty,
   Matches,
   Max,
   Min,
@@ -64,48 +17,40 @@ class EnvironmentVariables {
   @IsNotEmpty({
     message: 'DATABASE_URL e obrigatoria',
   })
-  @Matches(/^mysql:\/\//, {
-    message: 'DATABASE_URL deve comecar com mysql://',
-  })
   DATABASE_URL!: string;
 
   @IsString()
   @MinLength(32, {
     message: 'JWT_SECRET deve ter no minimo 32 caracteres',
   })
+  @Matches(/^[^\s'"]+$(?![\s\S])/, {
+    message: 'JWT_SECRET nao pode conter espacos ou aspas',
+  })
   JWT_SECRET!: string;
 
   @IsString()
-  @Matches(/^\d+(ms|s|m|h|d)$/, {
-    message: 'JWT_EXPIRES_IN deve ser algo como 15m, 1h ou 7d',
+  @IsNotEmpty({
+    message: 'JWT_EXPIRES_IN e obrigatoria',
   })
   JWT_EXPIRES_IN!: string;
 
   @IsInt({
     message: 'PORT deve ser um numero inteiro',
   })
-  @Min(1)
-  @Max(65535)
+  @Min(1, {
+    message: 'PORT deve ser maior ou igual a 1',
+  })
+  @Max(65535, {
+    message: 'PORT deve ser menor ou igual a 65535',
+  })
   PORT!: number;
 
-  // Endereco do MS4 Usuarios
   @IsString()
   @IsNotEmpty({
     message: 'MS4_BASE_URL e obrigatoria',
   })
-  @IsUrl(
-    {
-      protocols: ['http', 'https'],
-      require_protocol: true,
-      require_tld: false,
-    },
-    {
-      message: 'MS4_BASE_URL deve ser uma URL HTTP ou HTTPS valida',
-    },
-  )
   MS4_BASE_URL!: string;
 
-  // Chave de comunicacao entre microsservicos
   @IsString()
   @IsNotEmpty({
     message: 'SERVICE_KEY e obrigatoria',
@@ -113,7 +58,111 @@ class EnvironmentVariables {
   @MinLength(32, {
     message: 'SERVICE_KEY deve ter no minimo 32 caracteres',
   })
+  @Matches(/^[^\s'"]+$(?![\s\S])/, {
+    message: 'SERVICE_KEY nao pode conter espacos ou aspas',
+  })
   SERVICE_KEY!: string;
+}
+
+// Validar a estrutura da URL de conexao MySQL.
+function databaseUrlValida(valor: unknown): boolean {
+  if (
+    typeof valor !== 'string' ||
+    !valor.startsWith('mysql://') ||
+    /\s/.test(valor)
+  ) {
+    return false;
+  }
+
+  try {
+    const url = new URL(valor);
+
+    return (
+      url.protocol === 'mysql:' &&
+      url.hostname.length > 0 &&
+      url.username.length > 0 &&
+      url.pathname.length > 1 &&
+      url.hash === ''
+    );
+  } catch {
+    return false;
+  }
+}
+
+// Validar o tempo de expiracao do JWT.
+function expiracaoJwtValida(valor: unknown): boolean {
+  if (
+    typeof valor !== 'string' ||
+    /\s/.test(valor)
+  ) {
+    return false;
+  }
+
+  const correspondencia = valor.match(
+    /^(\d+)(ms|s|m|h|d)$/,
+  );
+
+  if (!correspondencia) {
+    return false;
+  }
+
+  const quantidade = Number(correspondencia[1]);
+  const unidade = correspondencia[2];
+
+  const multiplicadores: Record<string, number> = {
+    ms: 1,
+    s: 1000,
+    m: 60 * 1000,
+    h: 60 * 60 * 1000,
+    d: 24 * 60 * 60 * 1000,
+  };
+
+  const duracao =
+    quantidade * multiplicadores[unidade];
+
+  return (
+    Number.isSafeInteger(duracao) &&
+    duracao >= 1000
+  );
+}
+
+// Validar o endereco do MS4 Usuarios.
+function ms4UrlValida(valor: unknown): boolean {
+  if (
+    typeof valor !== 'string' ||
+    /\s/.test(valor) ||
+    !/^https?:\/\//.test(valor)
+  ) {
+    return false;
+  }
+
+  try {
+    const url = new URL(valor);
+
+    return (
+      ['http:', 'https:'].includes(url.protocol) &&
+      url.hostname.length > 0 &&
+      url.username === '' &&
+      url.password === '' &&
+      url.search === '' &&
+      url.hash === ''
+    );
+  } catch {
+    return false;
+  }
+}
+
+// Converter somente valores de porta validos.
+function converterPorta(valor: unknown): unknown {
+  if (
+    typeof valor === 'string' &&
+    /^\d+$/.test(valor) &&
+    !/\s/.test(valor)
+  ) {
+    return Number(valor);
+  }
+
+  return valor;
 }
 
 export function validateEnv(
@@ -121,25 +170,59 @@ export function validateEnv(
 ): EnvironmentVariables {
   const validado = plainToInstance(
     EnvironmentVariables,
-    config,
     {
-      enableImplicitConversion: true,
+      ...config,
+      PORT: converterPorta(config.PORT),
+    },
+    {
+      enableImplicitConversion: false,
     },
   );
 
   const erros = validateSync(validado, {
     skipMissingProperties: false,
+
+    // Nao incluir valores ou objetos de configuracao
+    // nos objetos de erro da validacao.
+    validationError: {
+      target: false,
+      value: false,
+    },
+
+    dismissDefaultMessages: true,
   });
 
-  if (erros.length > 0) {
-    const detalhes = erros
-      .map((erro) =>
-        Object.values(erro.constraints ?? {}).join('; '),
-      )
-      .join('\n - ');
+  const detalhes = erros.map((erro) => {
+    const mensagens = Object.values(
+      erro.constraints ?? {},
+    ).filter(Boolean);
 
+    return mensagens.length > 0
+      ? `${erro.property}: ${mensagens.join('; ')}`
+      : `${erro.property}: valor invalido`;
+  });
+
+  if (!databaseUrlValida(validado.DATABASE_URL)) {
+    detalhes.push(
+      'DATABASE_URL deve ser uma URL MySQL valida, com usuario, servidor e banco',
+    );
+  }
+
+  if (!expiracaoJwtValida(validado.JWT_EXPIRES_IN)) {
+    detalhes.push(
+      'JWT_EXPIRES_IN deve possuir duracao valida de pelo menos 1 segundo',
+    );
+  }
+
+  if (!ms4UrlValida(validado.MS4_BASE_URL)) {
+    detalhes.push(
+      'MS4_BASE_URL deve ser uma URL HTTP ou HTTPS valida, sem credenciais, parametros ou fragmentos',
+    );
+  }
+
+  if (detalhes.length > 0) {
     throw new Error(
-      `Configuracao invalida. Revise as variaveis de ambiente:\n - ${detalhes}\n`,
+      `Configuracao invalida. Revise as variaveis de ambiente:\n - ${detalhes.join('\n - ')}\n`,
     );
   }
 
