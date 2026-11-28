@@ -1,7 +1,7 @@
 {
   "name": "nodenestprisma",
   "version": "1.0.0",
-  "description": "API REST com NestJS e Prisma - CRUD de Usuarios, Enderecos e Contatos com JWT e RBAC",
+  "description": "HemoVida - MS2 Estoque - API REST para gerenciamento de estoque de bolsas de sangue e transacoes com NestJS, Prisma, JWT e RBAC",
   "private": true,
   "license": "UNLICENSED",
   "engines": {
@@ -59,6 +59,19 @@
   "overrides": {
     "@prisma/config": {
       "effect": "3.22.1"
+    },
+    "@jest/reporters": {
+      "glob": "14.0.2"
+    },
+    "jest-config": {
+      "glob": "14.0.2"
+    },
+    "jest-runtime": {
+      "glob": "14.0.2"
+    },
+    "test-exclude": {
+      "minimatch": "11.0.9",
+      "glob": "14.0.2"
     }
   }
 }
