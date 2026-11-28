@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
+import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 
 import { RegistrarEntradaEstoqueDto } from './dto/registrar-entrada-estoque.dto';
@@ -44,33 +45,72 @@ export class EstoqueService {
     return estoque;
   }
 
-  // 3. Registrar a entrada de uma bolsa no estoque
+  // 3. Registrar entrada com controle de concorrencia
   async registrarEntradaEstoque(
     dto: RegistrarEntradaEstoqueDto,
   ) {
-    const bolsaExistente = await this.prisma.estoque.findFirst({
-      where: {
-        bolsa_id: dto.bolsa_id,
-      },
-    });
+    const maxTentativas = 3;
 
-    if (bolsaExistente) {
-      throw new ConflictException(
-        `A bolsa ${dto.bolsa_id} já está cadastrada no estoque`,
-      );
+    for (
+      let tentativa = 1;
+      tentativa <= maxTentativas;
+      tentativa++
+    ) {
+      try {
+        return await this.prisma.$transaction(
+          async (tx) => {
+            const bolsaExistente =
+              await tx.estoque.findFirst({
+                where: {
+                  bolsa_id: dto.bolsa_id,
+                },
+              });
+
+            if (bolsaExistente) {
+              throw new ConflictException(
+                `A bolsa ${dto.bolsa_id} já está cadastrada no estoque`,
+              );
+            }
+
+            return tx.estoque.create({
+              data: {
+                bolsa_id: dto.bolsa_id,
+                estoque_data_entrada: new Date(),
+                estoque_data_saida: null,
+                estoque_status: 1,
+              },
+            });
+          },
+          {
+            isolationLevel:
+              Prisma.TransactionIsolationLevel.Serializable,
+          },
+        );
+      } catch (erro) {
+        if (
+          erro instanceof
+            Prisma.PrismaClientKnownRequestError &&
+          erro.code === 'P2034'
+        ) {
+          if (tentativa < maxTentativas) {
+            continue;
+          }
+
+          throw new ConflictException(
+            'Conflito ao registrar a bolsa. Tente novamente.',
+          );
+        }
+
+        throw erro;
+      }
     }
 
-    return this.prisma.estoque.create({
-      data: {
-        bolsa_id: dto.bolsa_id,
-        estoque_data_entrada: new Date(),
-        estoque_data_saida: null,
-        estoque_status: 1,
-      },
-    });
+    throw new ConflictException(
+      'Não foi possível registrar a entrada da bolsa',
+    );
   }
 
-  // 4. Registrar a saída de uma bolsa do estoque
+  // 4. Registrar a saida de uma bolsa do estoque
   async registrarSaidaEstoque(
     dto: RegistrarSaidaEstoqueDto,
   ) {
@@ -83,7 +123,7 @@ export class EstoqueService {
     const agora = new Date();
 
     return this.prisma.$transaction(async (tx) => {
-      // Bloquear a transação durante a operação
+      // Bloquear a transacao durante a operacao
       await tx.$queryRaw`
         SELECT transacao_id
         FROM transacao
@@ -217,10 +257,9 @@ export class EstoqueService {
     });
   }
 
-  // 6. Excluir uma bolsa sem movimentações registradas
+  // 6. Excluir uma bolsa sem movimentacoes registradas
   async excluirBolsaEstoque(id: number) {
     return this.prisma.$transaction(async (tx) => {
-      // Bloquear a bolsa durante a verificação e exclusão
       const registros = await tx.$queryRaw<
         Array<{ estoque_id: number }>
       >`
@@ -236,7 +275,6 @@ export class EstoqueService {
         );
       }
 
-      // Impedir a exclusão de bolsas com movimentações
       const quantidadeMovimentacoes =
         await tx.transacaoItem.count({
           where: {
@@ -263,7 +301,7 @@ export class EstoqueService {
     });
   }
 
-  // 13. Consultar o histórico de um registro do estoque
+  // 7. Consultar o historico de um registro do estoque
   async consultarHistoricoEstoque(id: number) {
     const estoque = await this.prisma.estoque.findUnique({
       where: {

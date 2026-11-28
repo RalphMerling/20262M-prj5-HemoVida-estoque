@@ -1,3 +1,4 @@
+
 import {
   ArgumentsHost,
   Catch,
@@ -5,31 +6,37 @@ import {
   HttpStatus,
   Logger,
 } from '@nestjs/common';
-import { Response } from 'express';
 
+import { Response } from 'express';
 import { Prisma } from '../../generated/prisma/client';
 
 /**
- * Rede de seguranca para erros do Prisma que escaparem do tratamento dos
- * services.
+ * Trata erros conhecidos do Prisma que escaparem
+ * do tratamento realizado pelos services.
  *
- * Sem este filtro, uma violacao de unicidade viraria um 500 com a stack trace
- * do Prisma no corpo da resposta -- o que, alem de inutil para quem consome a
- * API, vaza nome de tabela, de coluna e de indice.
- *
- * Os services continuam tratando os casos que conhecem, porque ali da para
- * escrever uma mensagem especifica. Aqui ficam os que ninguem previu.
+ * Os logs e as respostas utilizam mensagens controladas,
+ * sem expor detalhes internos do banco de dados.
  */
 @Catch(Prisma.PrismaClientKnownRequestError)
 export class PrismaExceptionFilter implements ExceptionFilter {
-  private readonly logger = new Logger(PrismaExceptionFilter.name);
+  private readonly logger = new Logger(
+    PrismaExceptionFilter.name,
+  );
 
-  catch(erro: Prisma.PrismaClientKnownRequestError, host: ArgumentsHost): void {
-    const resposta = host.switchToHttp().getResponse<Response>();
+  catch(
+    erro: Prisma.PrismaClientKnownRequestError,
+    host: ArgumentsHost,
+  ): void {
+    const resposta = host
+      .switchToHttp()
+      .getResponse<Response>();
+
     const { status, mensagem } = this.traduzir(erro);
 
-    // A stack completa vai para o log do servidor, nao para o cliente.
-    this.logger.warn(`Prisma ${erro.code}: ${erro.message.split('\n').pop()}`);
+    // Registrar apenas informacoes controladas.
+    this.logger.warn(
+      `Prisma ${erro.code}: HTTP ${status} - ${mensagem}`,
+    );
 
     resposta.status(status).json({
       statusCode: status,
@@ -38,7 +45,9 @@ export class PrismaExceptionFilter implements ExceptionFilter {
     });
   }
 
-  private traduzir(erro: Prisma.PrismaClientKnownRequestError): {
+  private traduzir(
+    erro: Prisma.PrismaClientKnownRequestError,
+  ): {
     status: number;
     mensagem: string;
   } {
@@ -46,18 +55,23 @@ export class PrismaExceptionFilter implements ExceptionFilter {
       case 'P2002':
         return {
           status: HttpStatus.CONFLICT,
-          mensagem: 'Ja existe um registro com este valor unico',
+          mensagem:
+            'Ja existe um registro com este valor unico',
         };
+
       case 'P2003':
         return {
           status: HttpStatus.BAD_REQUEST,
-          mensagem: 'Referencia invalida: o registro relacionado nao existe',
+          mensagem:
+            'Referencia invalida: o registro relacionado nao existe',
         };
+
       case 'P2025':
         return {
           status: HttpStatus.NOT_FOUND,
           mensagem: 'Registro nao encontrado',
         };
+
       default:
         return {
           status: HttpStatus.INTERNAL_SERVER_ERROR,

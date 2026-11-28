@@ -173,6 +173,14 @@ export class TransacoesService {
     itemId: number,
   ) {
     return this.prisma.$transaction(async (tx) => {
+      // Bloquear a transacao antes de consultar ou alterar seus itens.
+      await tx.$queryRaw`
+        SELECT transacao_id
+        FROM transacao
+        WHERE transacao_id = ${transacaoId}
+        FOR UPDATE
+      `;
+
       const transacao = await tx.transacao.findUnique({
         where: {
           transacao_id: transacaoId,

@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
+import { Prisma } from '../generated/prisma/client';
 import { EstoqueService } from './estoque.service';
 import type { PrismaService } from '../prisma/prisma.service';
 
@@ -195,6 +196,207 @@ describe('EstoqueService', () => {
         prismaMock.estoque.create,
       ).not.toHaveBeenCalled();
     });
+
+    // Controle de concorrencia na entrada
+
+    const criarErroP2034 = () =>
+      new Prisma.PrismaClientKnownRequestError(
+        'Conflito de escrita ou deadlock simulado',
+        {
+          code: 'P2034',
+          clientVersion: '7.10.1',
+        },
+      );
+
+    it('deve utilizar isolamento Serializable na entrada', async () => {
+      prismaMock.estoque.findFirst.mockResolvedValue(
+        null,
+      );
+
+      prismaMock.estoque.create.mockResolvedValue(
+        bolsaMock,
+      );
+
+      await service.registrarEntradaEstoque({
+        bolsa_id: 100,
+      });
+
+      expect(
+        prismaMock.$transaction,
+      ).toHaveBeenCalledTimes(1);
+
+      expect(
+        prismaMock.$transaction,
+      ).toHaveBeenCalledWith(
+        expect.any(Function),
+        {
+          isolationLevel:
+            Prisma.TransactionIsolationLevel.Serializable,
+        },
+      );
+    });
+
+    it('deve repetir a operacao apos um conflito P2034', async () => {
+      prismaMock.estoque.findFirst.mockResolvedValue(
+        null,
+      );
+
+      prismaMock.estoque.create
+        .mockRejectedValueOnce(criarErroP2034())
+        .mockResolvedValueOnce(bolsaMock);
+
+      await expect(
+        service.registrarEntradaEstoque({
+          bolsa_id: 100,
+        }),
+      ).resolves.toEqual(bolsaMock);
+
+      expect(
+        prismaMock.$transaction,
+      ).toHaveBeenCalledTimes(2);
+
+      expect(
+        prismaMock.estoque.findFirst,
+      ).toHaveBeenCalledTimes(2);
+
+      expect(
+        prismaMock.estoque.create,
+      ).toHaveBeenCalledTimes(2);
+    });
+
+    it('deve conseguir registrar a bolsa na terceira tentativa', async () => {
+      prismaMock.estoque.findFirst.mockResolvedValue(
+        null,
+      );
+
+      prismaMock.estoque.create
+        .mockRejectedValueOnce(criarErroP2034())
+        .mockRejectedValueOnce(criarErroP2034())
+        .mockResolvedValueOnce(bolsaMock);
+
+      await expect(
+        service.registrarEntradaEstoque({
+          bolsa_id: 100,
+        }),
+      ).resolves.toEqual(bolsaMock);
+
+      expect(
+        prismaMock.$transaction,
+      ).toHaveBeenCalledTimes(3);
+
+      expect(
+        prismaMock.estoque.findFirst,
+      ).toHaveBeenCalledTimes(3);
+
+      expect(
+        prismaMock.estoque.create,
+      ).toHaveBeenCalledTimes(3);
+    });
+
+    it('deve retornar conflito HTTP 409 apos tres falhas P2034', async () => {
+      prismaMock.$transaction.mockRejectedValue(
+        criarErroP2034(),
+      );
+
+      await expect(
+        service.registrarEntradaEstoque({
+          bolsa_id: 100,
+        }),
+      ).rejects.toMatchObject({
+        status: 409,
+        message:
+          'Conflito ao registrar a bolsa. Tente novamente.',
+      });
+
+      expect(
+        prismaMock.$transaction,
+      ).toHaveBeenCalledTimes(3);
+    });
+
+    it('deve rejeitar duplicidade identificada na nova tentativa', async () => {
+      prismaMock.estoque.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(bolsaMock);
+
+      prismaMock.estoque.create.mockRejectedValueOnce(
+        criarErroP2034(),
+      );
+
+      await expect(
+        service.registrarEntradaEstoque({
+          bolsa_id: 100,
+        }),
+      ).rejects.toThrow(ConflictException);
+
+      expect(
+        prismaMock.$transaction,
+      ).toHaveBeenCalledTimes(2);
+
+      expect(
+        prismaMock.estoque.findFirst,
+      ).toHaveBeenCalledTimes(2);
+
+      expect(
+        prismaMock.estoque.create,
+      ).toHaveBeenCalledTimes(1);
+    });
+
+    it('deve propagar erros diferentes de P2034 sem repetir', async () => {
+      const erro =
+        new Prisma.PrismaClientKnownRequestError(
+          'Erro de banco simulado',
+          {
+            code: 'P2003',
+            clientVersion: '7.10.1',
+          },
+        );
+
+      prismaMock.estoque.findFirst.mockResolvedValue(
+        null,
+      );
+
+      prismaMock.estoque.create.mockRejectedValueOnce(
+        erro,
+      );
+
+      await expect(
+        service.registrarEntradaEstoque({
+          bolsa_id: 100,
+        }),
+      ).rejects.toBe(erro);
+
+      expect(
+        prismaMock.$transaction,
+      ).toHaveBeenCalledTimes(1);
+
+      expect(
+        prismaMock.estoque.create,
+      ).toHaveBeenCalledTimes(1);
+    });
+
+    it('nao deve repetir a operacao quando a bolsa ja existe', async () => {
+      prismaMock.estoque.findFirst.mockResolvedValue(
+        bolsaMock,
+      );
+
+      await expect(
+        service.registrarEntradaEstoque({
+          bolsa_id: 100,
+        }),
+      ).rejects.toThrow(ConflictException);
+
+      expect(
+        prismaMock.$transaction,
+      ).toHaveBeenCalledTimes(1);
+
+      expect(
+        prismaMock.estoque.findFirst,
+      ).toHaveBeenCalledTimes(1);
+
+      expect(
+        prismaMock.estoque.create,
+      ).not.toHaveBeenCalled();
+    });
   });
 
   // 4. Registrar saida
@@ -244,6 +446,7 @@ describe('EstoqueService', () => {
           estoque_status: 1,
           estoque_data_saida: null,
         },
+
         data: {
           estoque_status: 0,
           estoque_data_saida: expect.any(Date),
@@ -258,11 +461,13 @@ describe('EstoqueService', () => {
           transacao_item_data_saida: expect.any(Date),
           transacao_item_status: 1,
           bolsa_id: 100,
+
           transacao: {
             connect: {
               transacao_id: 10,
             },
           },
+
           estoque: {
             connect: {
               estoque_id: 1,
@@ -385,6 +590,7 @@ describe('EstoqueService', () => {
           estoque_id: 1,
           estoque_data_saida: null,
         },
+
         data: {
           estoque_status: 1,
         },
@@ -417,6 +623,7 @@ describe('EstoqueService', () => {
         where: {
           estoque_id: 1,
         },
+
         data: {
           estoque_status: 0,
         },
@@ -542,9 +749,11 @@ describe('EstoqueService', () => {
         where: {
           estoque_id: 1,
         },
+
         include: {
           transacao: true,
         },
+
         orderBy: {
           transacao_item_id: 'asc',
         },

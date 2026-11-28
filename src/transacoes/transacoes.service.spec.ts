@@ -437,6 +437,157 @@ describe('TransacoesService', () => {
   // 6. Remover item
 
   describe('removerItemTransacao', () => {
+    // Novo teste 1: verificar o bloqueio e a ordem das operacoes
+
+    it('deve bloquear a transacao correta antes de consultar seus itens', async () => {
+      prismaMock.transacao.findUnique.mockResolvedValue(
+        transacaoMock,
+      );
+
+      prismaMock.transacaoItem.findFirst.mockResolvedValue(
+        itemMock,
+      );
+
+      prismaMock.transacaoItem.updateMany.mockResolvedValue({
+        count: 1,
+      });
+
+      prismaMock.transacaoItem.findUniqueOrThrow.mockResolvedValue(
+        itemRemovidoMock,
+      );
+
+      await service.removerItemTransacao(10, 1);
+
+      expect(
+        prismaMock.$transaction,
+      ).toHaveBeenCalledTimes(1);
+
+      expect(
+        prismaMock.$queryRaw,
+      ).toHaveBeenCalledTimes(1);
+
+      const [sql, id] =
+        prismaMock.$queryRaw.mock.calls[0];
+
+      expect(
+        Array.from(sql as TemplateStringsArray).join('?'),
+      ).toMatch(
+        /SELECT\s+transacao_id\s+FROM\s+transacao\s+WHERE\s+transacao_id\s*=\s*\?\s+FOR UPDATE/i,
+      );
+
+      expect(id).toBe(10);
+
+      expect(
+        prismaMock.$queryRaw.mock.invocationCallOrder[0],
+      ).toBeLessThan(
+        prismaMock.transacao.findUnique.mock
+          .invocationCallOrder[0],
+      );
+
+      expect(
+        prismaMock.transacao.findUnique.mock
+          .invocationCallOrder[0],
+      ).toBeLessThan(
+        prismaMock.transacaoItem.findFirst.mock
+          .invocationCallOrder[0],
+      );
+
+      expect(
+        prismaMock.transacaoItem.findFirst.mock
+          .invocationCallOrder[0],
+      ).toBeLessThan(
+        prismaMock.transacaoItem.updateMany.mock
+          .invocationCallOrder[0],
+      );
+    });
+
+    // Novo teste 2: aguardar a conclusao do bloqueio
+
+    it('deve aguardar a conclusao do bloqueio antes de consultar a transacao', async () => {
+      let liberarBloqueio!: (value: unknown) => void;
+
+      prismaMock.$queryRaw.mockReturnValue(
+        new Promise((resolve) => {
+          liberarBloqueio = resolve;
+        }),
+      );
+
+      prismaMock.transacao.findUnique.mockResolvedValue(
+        transacaoMock,
+      );
+
+      prismaMock.transacaoItem.findFirst.mockResolvedValue(
+        itemMock,
+      );
+
+      prismaMock.transacaoItem.updateMany.mockResolvedValue({
+        count: 1,
+      });
+
+      prismaMock.transacaoItem.findUniqueOrThrow.mockResolvedValue(
+        itemRemovidoMock,
+      );
+
+      const operacao =
+        service.removerItemTransacao(10, 1);
+
+      expect(
+        prismaMock.$queryRaw,
+      ).toHaveBeenCalledTimes(1);
+
+      expect(
+        prismaMock.transacao.findUnique,
+      ).not.toHaveBeenCalled();
+
+      expect(
+        prismaMock.transacaoItem.updateMany,
+      ).not.toHaveBeenCalled();
+
+      liberarBloqueio([
+        {
+          transacao_id: 10,
+        },
+      ]);
+
+      await expect(operacao).resolves.toMatchObject({
+        item: itemRemovidoMock,
+      });
+
+      expect(
+        prismaMock.transacaoItem.updateMany,
+      ).toHaveBeenCalledTimes(1);
+    });
+
+    // Novo teste 3: interromper a operacao se o bloqueio falhar
+
+    it('deve interromper a remocao quando o bloqueio falhar', async () => {
+      const erro = new Error(
+        'Falha simulada no bloqueio',
+      );
+
+      prismaMock.$queryRaw.mockRejectedValueOnce(
+        erro,
+      );
+
+      await expect(
+        service.removerItemTransacao(10, 1),
+      ).rejects.toBe(erro);
+
+      expect(
+        prismaMock.transacao.findUnique,
+      ).not.toHaveBeenCalled();
+
+      expect(
+        prismaMock.transacaoItem.findFirst,
+      ).not.toHaveBeenCalled();
+
+      expect(
+        prismaMock.transacaoItem.updateMany,
+      ).not.toHaveBeenCalled();
+    });
+
+    // Testes anteriores de remocao
+
     it('deve remover logicamente um item', async () => {
       prismaMock.transacao.findUnique.mockResolvedValue(
         transacaoMock,

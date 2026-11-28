@@ -80,7 +80,8 @@ describe('PrismaExceptionFilter', () => {
       respostaMock.json,
     ).toHaveBeenCalledWith({
       statusCode: 409,
-      message: 'Ja existe um registro com este valor unico',
+      message:
+        'Ja existe um registro com este valor unico',
       error: 'P2002',
     });
   });
@@ -93,7 +94,9 @@ describe('PrismaExceptionFilter', () => {
 
     expect(
       respostaMock.status,
-    ).toHaveBeenCalledWith(HttpStatus.BAD_REQUEST);
+    ).toHaveBeenCalledWith(
+      HttpStatus.BAD_REQUEST,
+    );
 
     expect(
       respostaMock.json,
@@ -113,7 +116,9 @@ describe('PrismaExceptionFilter', () => {
 
     expect(
       respostaMock.status,
-    ).toHaveBeenCalledWith(HttpStatus.NOT_FOUND);
+    ).toHaveBeenCalledWith(
+      HttpStatus.NOT_FOUND,
+    );
 
     expect(
       respostaMock.json,
@@ -140,7 +145,8 @@ describe('PrismaExceptionFilter', () => {
       respostaMock.json,
     ).toHaveBeenCalledWith({
       statusCode: 500,
-      message: 'Erro ao acessar o banco de dados',
+      message:
+        'Erro ao acessar o banco de dados',
       error: 'P2024',
     });
   });
@@ -179,7 +185,88 @@ describe('PrismaExceptionFilter', () => {
     expect(
       Logger.prototype.warn,
     ).toHaveBeenCalledWith(
-      'Prisma P2002: Detalhe do erro',
+      'Prisma P2002: HTTP 409 - Ja existe um registro com este valor unico',
+    );
+  });
+
+  // Novo teste 1: proteger credenciais nos logs.
+
+  it('nao deve expor credenciais nos logs ou na resposta', () => {
+    const urlFicticia =
+      'mysql://usuario:senha-ficticia@servidor:3306/banco';
+
+    const erro = criarErro(
+      'P2024',
+      `Falha na conexao: ${urlFicticia}`,
+    );
+
+    filter.catch(erro, hostMock);
+
+    const logs = JSON.stringify(
+      jest.mocked(Logger.prototype.warn).mock.calls,
+    );
+
+    const resposta = JSON.stringify(
+      respostaMock.json.mock.calls,
+    );
+
+    expect(logs).not.toContain(urlFicticia);
+    expect(logs).not.toContain('senha-ficticia');
+
+    expect(resposta).not.toContain(urlFicticia);
+    expect(resposta).not.toContain('senha-ficticia');
+
+    expect(
+      Logger.prototype.warn,
+    ).toHaveBeenCalledWith(
+      'Prisma P2024: HTTP 500 - Erro ao acessar o banco de dados',
+    );
+  });
+
+  // Novo teste 2: proteger consultas SQL e stack trace.
+
+  it('nao deve registrar SQL nem stack trace do erro original', () => {
+    const consulta =
+      'SELECT * FROM tabela_interna';
+
+    const erro = criarErro(
+      'P2003',
+      `Falha na consulta: ${consulta}`,
+    );
+
+    erro.stack =
+      'STACK_TRACE_INTERNA_FICTICIA';
+
+    filter.catch(erro, hostMock);
+
+    const logs = JSON.stringify(
+      jest.mocked(Logger.prototype.warn).mock.calls,
+    );
+
+    const resposta = JSON.stringify(
+      respostaMock.json.mock.calls,
+    );
+
+    expect(logs).not.toContain(consulta);
+
+    expect(logs).not.toContain(
+      'STACK_TRACE_INTERNA_FICTICIA',
+    );
+
+    expect(resposta).not.toContain(consulta);
+
+    expect(resposta).not.toContain(
+      'STACK_TRACE_INTERNA_FICTICIA',
+    );
+
+    expect(
+      Logger.prototype.warn,
+    ).toHaveBeenCalledTimes(1);
+
+    expect(
+      Logger.prototype.warn,
+    ).toHaveBeenCalledWith(
+      'Prisma P2003: HTTP 400 - Referencia invalida: o registro relacionado nao existe',
     );
   });
 });
